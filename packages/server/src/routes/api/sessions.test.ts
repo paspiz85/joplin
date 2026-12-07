@@ -321,6 +321,31 @@ describe('api/sessions', () => {
 
 	});
 
+	test.each([
+		['should login through the next LDAP server if one cannot be reached', true, 200],
+		['should not login if no LDAP server can be reached', false, 500],
+	])('%s', async (_title, secondServerAnswers, expectedStatus) => {
+		const { user } = await createUserAndSession(1, false);
+		enableLdap();
+		config().ldap[1] = { ...config().ldap[0], host: 'ldaps://replica.example.org' };
+		(ldapLogin as jest.Mock).mockReset();
+		(ldapLogin as jest.Mock).mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+		if (secondServerAnswers) {
+			(ldapLogin as jest.Mock).mockResolvedValueOnce(user);
+		} else {
+			(ldapLogin as jest.Mock).mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+		}
+
+		try {
+			const context = await postSession(user.email, 'directory-password');
+			expect(ldapLogin).toHaveBeenCalledTimes(2);
+			expect(context.response.status).toBe(expectedStatus);
+		} finally {
+			config().ldap.splice(1);
+			(ldapLogin as jest.Mock).mockReset();
+		}
+	});
+
 	test('should login with application credentials', async () => {
 
 		const { user, password, id } = await createApplicationCredentials();

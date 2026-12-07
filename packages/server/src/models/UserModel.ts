@@ -253,9 +253,19 @@ export default class UserModel extends BaseModel<User> {
 		// made an admin keeps logging in through the directory.
 		const ldapConfigs = user?.is_admin && !user.is_external ? [] : this.ldapConfig_;
 
+		let ldapError: Error = null;
+
 		for (const config of ldapConfigs) {
 			if (config.enabled) {
-				const ldapUser = await ldapLogin(email, password, user, config);
+				let ldapUser: User = null;
+				try {
+					ldapUser = await ldapLogin(email, password, user, config);
+				} catch (error) {
+					// For example when the server is unreachable: the next configuration may be a replica of the same directory
+					logger.warn(`LDAP login failed with server ${config.host}:`, error);
+					ldapError = error;
+					continue;
+				}
 				if (ldapUser && !user) {
 					const savedUser: User = await this.save(ldapUser, { skipValidation: true });
 					return savedUser;
@@ -270,6 +280,8 @@ export default class UserModel extends BaseModel<User> {
 				}
 			}
 		}
+
+		if (ldapError) throw ldapError;
 
 		// An external account can only log in through the directory or SAML while either is enabled. Once they are turned
 		// off, it logs in with a local password, which can be set with a password reset.
